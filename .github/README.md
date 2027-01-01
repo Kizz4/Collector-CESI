@@ -28,6 +28,8 @@ Il lance Gitleaks dans Docker : Docker doit tourner. `git commit --no-verify` le
 ## Réglages GitHub
 
 - Aucun secret à créer : `GITHUB_TOKEN` suffit, y compris pour publier sur GHCR.
+- Au tout premier push, GHCR peut refuser l'étiquette d'un paquet qu'il vient de créer (`denied`). Relancer les jobs en échec : `gh run rerun <id> --failed`. Vu le 01/01/2027, sur les trois images.
+- Les images publiées depuis ce dépôt public se lisent sans compte.
 - *Settings > Actions > General* : jeton des workflows en lecture seule par défaut.
 - Protection de `main` : exiger une PR et le seul contrôle `ci-gate`.
 - *Settings > Advanced Security* : alertes et mises à jour de sécurité de Dependabot.

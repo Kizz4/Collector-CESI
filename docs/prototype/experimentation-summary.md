@@ -91,7 +91,7 @@ Il faut Docker, Minikube 1.39.0 et Helm 4.3.3, avec 8 Gio de mémoire libre.
 - **Une seule machine pour tout.** Le client de charge tourne à côté du cluster : les temps mesurés n'incluent pas le réseau d'un vrai visiteur.
 - **Les alertes** ont été rejouées par un outil d'essai, pas vues se déclencher sur le cluster.
 - **Le nœud se croit plus gros qu'il n'est.** Avec Docker sans droits root, il annonce les 20 processeurs de la machine alors qu'il en a 4 : Kubernetes pourrait accepter trop de pods. La montée en charge n'est pas touchée, elle compare chaque pod à sa propre réservation.
-- **GitHub Actions** n'a pas encore exécuté les workflows : leurs étapes ont tourné sur le poste, avec les mêmes scripts.
+- **GitHub Actions** a exécuté la chaîne complète, cluster compris ([résultats](evidence/pipeline-results.md#sur-github)), mais avec une charge courte (23 requêtes par seconde) : la montée des copies n'est prouvée que sur le poste.
 - **Écartés sur documentation, sans essai** : ingress-nginx et MinIO (dépôts archivés, plus de correctifs), Kafka (besoin absent), Calico et kube-prometheus-stack (la solution plus simple a suffi).
 - **PostgreSQL** n'a pas eu d'essai à part : il était déjà éprouvé dans Good Food. Ses pannes ont été essayées avec l'application ([mesures](measurements.md)).
 

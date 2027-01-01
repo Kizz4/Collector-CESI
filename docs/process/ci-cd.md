@@ -39,13 +39,16 @@ flowchart TB
 
 | Partie du schéma | Prototype | Remarque |
 |---|---|---|
-| Poste et pull request | écrit ; étapes jouées sur le poste | [14 étapes vertes sur 14](../prototype/evidence/pipeline-results.md) |
-| Images, scan, SBOM | écrit ; étapes jouées sur le poste | |
-| Publication dans le registre | écrit, jamais exécuté | demande un premier push sur GitHub |
-| Cluster jetable et essais | écrit ; essais joués sur le cluster du poste | Minikube dans l'agent d'intégration continue |
+| Poste et pull request | oui, sur le poste et sur GitHub | [14 étapes vertes sur 14](../prototype/evidence/pipeline-results.md) sur le poste ; les pull requests ouvertes par Dependabot passent par la même chaîne |
+| Images, scan, SBOM | oui, sur GitHub | Une image par module |
+| Publication dans le registre | oui, sur GitHub | GHCR, étiquette du commit. Refusée au tout premier passage, acceptée au second sans changement |
+| Cluster jetable et essais | oui, sur GitHub | Minikube dans l'agent d'intégration continue : 12 minutes, avec les 18 critères, une charge courte, les 6 pannes et ZAP |
+| Étiquette de version `vX.Y.Z` | écrit, jamais exécuté | Aucune version n'a encore été posée |
 | Préproduction et production | non | La consigne 1.2.3 ne pénalise pas son absence ; elle demande un hébergement |
 
-**GitHub n'a pas encore exécuté ces workflows.** Chaque étape est un script du dépôt, et ce sont ces scripts qui ont tourné sur le poste.
+**GitHub a exécuté la chaîne complète le 01/01/2027** : [l'exécution](https://github.com/Kizz4/Collector-CESI/actions/runs/53195931413) et [ses résultats](../prototype/evidence/pipeline-results.md#sur-github). Chaque étape est un script du dépôt : ce sont les mêmes scripts sur le poste et sur GitHub.
+
+`main` n'est pas protégée : le contrôle `ci-gate` est visible sur chaque pull request, mais rien n'empêche encore de fusionner sans lui.
 
 ## 3. Les règles
 
@@ -72,3 +75,5 @@ flowchart TB
 ## 5. En cas d'échec
 
 Une étape rouge arrête la suite. Ce n'est pas supposé, c'est essayé : `tests/pipeline-failures/run.sh` introduit un vrai défaut à la fois (test rouge, couverture insuffisante, secret, dépendance vulnérable, chart invalide) dans une copie jetable, et vérifie que la bonne étape s'arrête.
+
+Un cas réel sur GitHub : Dependabot a proposé ESLint 10, qu'un module du site ne sait pas encore utiliser. L'installation échoue, `ci-gate` passe au rouge ([pull request 6](https://github.com/Kizz4/Collector-CESI/pull/6)).
