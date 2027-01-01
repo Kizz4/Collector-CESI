@@ -14,7 +14,7 @@ COPY public/ public/
 COPY src/ src/
 RUN npm run build
 
-FROM nginx:1.30-alpine-slim AS runtime
+FROM nginx:1.31-alpine-slim AS runtime
 # Correctifs d'Alpine sortis depuis l'image de base, sans quoi le scan d'images peut la refuser.
 RUN apk upgrade --no-cache
 COPY nginx.conf /etc/nginx/nginx.conf
