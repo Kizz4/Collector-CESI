@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+# Faux positif : la somme de contrôle publique des CRD Gateway API, dans
+# infra/cluster/cluster-settings.sh, ressemble à une clé tirée au hasard.
+[[allowlists]]
+description = "Somme de contrôle publique"
+regexTarget = "line"
+regexes = ['''GATEWAY_API_SHA256=[0-9a-f]{64}''']

@@ -1,0 +1,60 @@
+# Les cinq alertes de Collector.shop. Elles s'affichent dans Prometheus ; aucune n'envoie de
+# message (pas d'Alertmanager). Cas d'essai : alerts-test.yml (promtool test rules).
+# « action » dit quoi faire en premier.
+groups:
+  - name: collector
+    rules:
+      # Un composant est nommé ici : disparu du cluster, il n'a plus de série « up ».
+      # label_replace redonne le nom, qu'absent() perd sur une expression.
+      - alert: ServiceDown
+        expr: |
+          label_replace(absent(up{app="catalog-service"} == 1), "app", "catalog-service", "", "")
+          or label_replace(absent(up{app="moderation-service"} == 1), "app", "moderation-service", "", "")
+          or label_replace(absent(up{app="rabbitmq"} == 1), "app", "rabbitmq", "", "")
+          or label_replace(absent(up{app="keycloak"} == 1), "app", "keycloak", "", "")
+          or label_replace(absent(up{app="traefik"} == 1), "app", "traefik", "", "")
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.app }} ne répond plus"
+          action: "kubectl get pods -A : lire l'état et les événements du pod (describe), puis ses journaux (logs --previous s'il a redémarré)."
+
+      # Erreurs et temps de réponse sont mesurés à l'entrée (Traefik), pas dans le service : lui ne
+      # voit pas les requêtes qui attendent un fil libre, et les premiers relevés d'une copie neuve,
+      # la plus lente, n'entrent pas dans rate().
+      - alert: ApiServerErrors
+        expr: |
+          sum(rate(traefik_service_requests_total{service=~".*catalog-service.*", code=~"5.."}[5m]))
+          / sum(rate(traefik_service_requests_total{service=~".*catalog-service.*"}[5m]))
+          > 0.05
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Plus de 5 % des réponses de l'API sont des erreurs 5xx"
+          action: "Lire les journaux de catalog-service (filtrer log.level=ERROR), retrouver la requête par son correlationId, vérifier PostgreSQL ; revenir à la version précédente si l'erreur date d'un déploiement."
+
+      - alert: ApiSlow
+        expr: |
+          histogram_quantile(0.95, sum by (le) (
+            rate(traefik_service_request_duration_seconds_bucket{service=~".*catalog-service.*"}[5m])
+          )) > 0.5
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: "95 % des réponses de l'API ne tiennent plus sous 500 ms"
+          action: "Regarder le CPU et le nombre de copies : si le HPA est au maximum, augmenter maxReplicas ; sinon comparer avec http_server_requests_seconds : si le service est rapide, l'attente est devant lui ; s'il est lent, chercher la requête et l'état de PostgreSQL."
+
+      - alert: DeadLetterQueueNotEmpty
+        expr: sum by (queue) (rabbitmq_detailed_queue_messages{queue=~".+\\.dlq"}) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: "Des messages sont mis de côté dans {{ $labels.queue }}"
+          action: "Lire les journaux du service de la file pour la cause, corriger, puis remettre les messages dans la file principale. Un article concerné reste « en contrôle » tant que ce n'est pas fait."
+
+      - alert: OutboxLate
+        expr: max(collector_outbox_pending) > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: "Des événements attendent dans l'outbox depuis plus d'une minute"
+          action: "Vérifier que RabbitMQ répond (kubectl get pod rabbitmq-0) et lire les journaux de catalog-service. Les dépôts sont gardés et partiront au retour du broker."

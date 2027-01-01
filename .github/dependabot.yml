@@ -1,0 +1,60 @@
+version: 2
+
+# « cooldown » : une version n'est proposée que 14 jours après sa sortie, le temps qu'une
+# version piégée soit repérée. Les mises à jour de sécurité ne sont pas retardées.
+updates:
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+
+  - package-ecosystem: maven
+    directories:
+      - "/services/*"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+
+  - package-ecosystem: npm
+    directories:
+      - "/apps/*"
+      - "/tests/acceptance"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+
+  # Les images des outils de la chaîne et les nôtres, puis les images prises toutes
+  # faites, lues dans les values.yaml.
+  - package-ecosystem: docker
+    directories:
+      - "/services/*"
+      - "/apps/*"
+      - "/.github/tools"
+      - "/infra/charts/data"
+      - "/infra/charts/monitoring"
+    # Changer de version majeure de Java, Node ou PostgreSQL est une décision, à appliquer
+    # partout à la fois. PostgreSQL ne relit pas les données de la majeure précédente.
+    ignore:
+      - dependency-name: eclipse-temurin
+        update-types: ["version-update:semver-major"]
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+      - dependency-name: postgres
+        update-types: ["version-update:semver-major"]
+      # Son étiquette porte aussi la version de Java.
+      - dependency-name: maven
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+
+  - package-ecosystem: pip
+    directory: "/.github/tools"
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14

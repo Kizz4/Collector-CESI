@@ -1,0 +1,87 @@
+{{- /*
+Refus par défaut dans les deux sens, puis chaque flux nommé. Une règle de flux vaut deux
+politiques : la sortie du client et l'entrée du serveur. Les sondes du kubelet passent.
+*/}}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+{{- /* Flux internes : client -> serveurs, port. */}}
+{{- $flows := list
+  (dict "from" "moderation-service" "to" "rabbitmq" "port" 5672)
+  (dict "from" "catalog-service" "to" "rabbitmq" "port" 5672)
+  (dict "from" "catalog-service" "to" "postgresql" "port" 5432)
+  (dict "from" "catalog-service" "to" "keycloak" "port" 8080)
+}}
+{{- range $flows }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .from }}-to-{{ .to }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: {{ .from }}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: {{ .to }}}
+      ports:
+        - {protocol: TCP, port: {{ .port }}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .to }}-from-{{ .from }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: {{ .to }}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: {{ .from }}}
+      ports:
+        - {protocol: TCP, port: {{ .port }}}
+{{- end }}
+{{- /* Entrée : seul Traefik atteint les services publiés. */}}
+{{- range $target := list "keycloak" "catalog-service" "web" }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $target }}-from-gateway
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: {{ $target }}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ $.Values.gateway.namespace }}}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: traefik}
+      ports:
+        - {protocol: TCP, port: 8080}
+{{- end }}

@@ -1,0 +1,6 @@
+# Ce fichier remplace la liste par défaut de Semgrep, qui ignorait aussi les dossiers tests/.
+Individuel/
+node_modules/
+target/
+dist/
+reports/

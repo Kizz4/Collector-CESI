@@ -1,0 +1,87 @@
+# Les adresses viennent de l'environnement : SPRING_DATASOURCE_*, SPRING_RABBITMQ_*, KEYCLOAK_ISSUER, KEYCLOAK_JWKS_URI.
+spring:
+  application:
+    name: catalog-service
+  datasource:
+    hikari:
+      connection-timeout: 5000
+      data-source-properties:
+        # Sans cela, une erreur de PostgreSQL recopie la ligne refusée (titre, description) dans les journaux.
+        logServerErrorDetail: false
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate # le schéma vient de Flyway ; un écart arrête le démarrage
+    properties:
+      hibernate.default_batch_fetch_size: 50
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true # le contrat dit additionalProperties: false
+  servlet:
+    multipart:
+      # Au-delà de 5 Mo une photo est refusée par le code (400, champ nommé) ; au-delà de 32 Mo la requête est coupée (413).
+      max-file-size: 30MB
+      max-request-size: 32MB
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  rabbitmq:
+    connection-timeout: 5s
+    publisher-confirm-type: correlated
+    # Un message qu'aucune file ne reçoit revient : il reste dans l'outbox au lieu d'être perdu.
+    publisher-returns: true
+    template:
+      mandatory: true
+    listener:
+      simple:
+        prefetch: 10
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${KEYCLOAK_ISSUER}
+          jwk-set-uri: ${KEYCLOAK_JWKS_URI}
+          audiences: catalog-service
+          authorities-claim-expressions: "[realm_access][roles]"
+          authority-prefix: ROLE_
+
+server:
+  port: 8080
+  shutdown: graceful
+  tomcat:
+    # Lit la fin d'une requête trop grosse, pour que le client reçoive le 413 au lieu d'une connexion coupée.
+    max-swallow-size: 40MB
+
+management:
+  server:
+    port: 8081
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        # Sans RabbitMQ : les dépôts restent acceptés quand le courtier est arrêté (outbox).
+        readiness:
+          include: readinessState,db
+  metrics:
+    distribution:
+      slo:
+        "[http.server.requests]": 10ms,50ms,100ms,250ms,500ms,1s,2500ms,5s
+
+logging:
+  structured:
+    format:
+      console: ecs
+
+collector:
+  warm-up: 8s # lecture du catalogue avant d'accepter des visites
+  outbox:
+    delay: 500ms
+  screening:
+    retry-delay: 5s
+    max-retries: 60 # 5 minutes : le temps que la base revienne. Un message illisible, lui, n'est pas réessayé

@@ -1,0 +1,191 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: collector-tls
+spec:
+  secretName: collector-tls
+  dnsNames:
+    - {{ .Values.host }}
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    kind: ClusterIssuer
+    name: {{ .Values.clusterIssuer }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: collector
+spec:
+  gatewayClassName: {{ .Values.gateway.className }}
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: {{ .Values.gateway.listenerPort }}
+      hostname: {{ .Values.host }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: collector-tls
+        # Traefik donne à chaque écoute de Gateway ses propres réglages TLS : la TLSOption
+        # « default » ne s'y applique pas (essai 2 du journal).
+        options:
+          traefik.io/tls-min-version: {{ .Values.tlsMinVersion }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+# En-têtes de sécurité par route, exigés sur toutes les réponses. Ils sont placés en tête de
+# chaque chaîne : les refus de débit ou de taille les portent aussi.
+# Le site : nginx pose déjà les siens, Traefik n'ajoute que HSTS.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: hsts
+spec:
+  headers:
+    stsSeconds: {{ .Values.limits.hstsSeconds }}
+---
+# L'API ne rend que du JSON et des images : rien à charger, rien à encadrer.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: api-headers
+spec:
+  headers:
+    stsSeconds: {{ .Values.limits.hstsSeconds }}
+    contentTypeNosniff: true
+    frameDeny: true
+    contentSecurityPolicy: "default-src 'none'; frame-ancestors 'none'"
+    permissionsPolicy: {{ .Values.limits.permissionsPolicy | quote }}
+    referrerPolicy: no-referrer
+---
+# Keycloak : ses pages de connexion ont des scripts en ligne, la politique ne restreint donc pas
+# les scripts. Elle reprend celle de Keycloak (cadres et objets) et ajoute base-uri.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: auth-headers
+spec:
+  headers:
+    stsSeconds: {{ .Values.limits.hstsSeconds }}
+    contentTypeNosniff: true
+    customFrameOptionsValue: SAMEORIGIN
+    contentSecurityPolicy: "frame-src 'self'; frame-ancestors 'self'; object-src 'none'; base-uri 'self'"
+    permissionsPolicy: {{ .Values.limits.permissionsPolicy | quote }}
+    referrerPolicy: no-referrer
+---
+# Refuse tout le monde : 192.0.2.0/24 est réservé aux exemples, aucun client n'y est.
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: not-published
+spec:
+  ipAllowList:
+    sourceRange: ["192.0.2.0/32"]
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: write-rate-limit
+spec:
+  rateLimit:
+    average: {{ .Values.limits.write.average }}
+    burst: {{ .Values.limits.write.burst }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: login-rate-limit
+spec:
+  rateLimit:
+    average: {{ .Values.limits.login.average }}
+    burst: {{ .Values.limits.login.burst }}
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: body-limit
+spec:
+  buffering:
+    maxRequestBodyBytes: {{ .Values.limits.maxRequestBodyBytes | int64 }}
+---
+# Keycloak : seuls le realm « collector » et les fichiers des pages de connexion sont publiés.
+# /auth/admin, /auth/metrics, /auth/health et le realm « master » restent internes.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: keycloak
+spec:
+  parentRefs:
+    - name: collector
+  hostnames:
+    - {{ .Values.host }}
+  rules:
+    - matches:
+        - path: {type: PathPrefix, value: /auth/realms/collector/login-actions}
+      filters:
+        - type: ExtensionRef
+          extensionRef: {group: traefik.io, kind: Middleware, name: auth-headers}
+        - type: ExtensionRef
+          extensionRef: {group: traefik.io, kind: Middleware, name: login-rate-limit}
+      backendRefs:
+        - {name: keycloak, port: 8080}
+    - matches:
+        - path: {type: PathPrefix, value: /auth/realms/collector}
+        - path: {type: PathPrefix, value: /auth/resources}
+      filters:
+        - type: ExtensionRef
+          extensionRef: {group: traefik.io, kind: Middleware, name: auth-headers}
+      backendRefs:
+        - {name: keycloak, port: 8080}
+    # Tout le reste de /auth est refusé (403) sans atteindre Keycloak ni le site.
+    - matches:
+        - path: {type: PathPrefix, value: /auth}
+      filters:
+        - type: ExtensionRef
+          extensionRef: {group: traefik.io, kind: Middleware, name: auth-headers}
+        - type: ExtensionRef
+          extensionRef: {group: traefik.io, kind: Middleware, name: not-published}
+{{- if .Values.apps.enabled }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: application
+spec:
+  parentRefs:
+    - name: collector
+  hostnames:
+    - {{ .Values.host }}
+  rules:
+    # Écritures : débit et taille limités. Le catalogue public ne l'est pas.
+    - matches:
+        - {path: {type: PathPrefix, value: /api}, method: POST}
+        - {path: {type: PathPrefix, value: /api}, method: PUT}
+      filters:
+        - type: ExtensionRef
+          extensionRef: {group: traefik.io, kind: Middleware, name: api-headers}
+        - type: ExtensionRef
+          extensionRef: {group: traefik.io, kind: Middleware, name: write-rate-limit}
+        - type: ExtensionRef
+          extensionRef: {group: traefik.io, kind: Middleware, name: body-limit}
+      backendRefs:
+        - {name: catalog-service, port: {{ (index .Values.apps.services "catalog-service").port }}}
+    - matches:
+        - path: {type: PathPrefix, value: /api}
+      filters:
+        - type: ExtensionRef
+          extensionRef: {group: traefik.io, kind: Middleware, name: api-headers}
+      backendRefs:
+        - {name: catalog-service, port: {{ (index .Values.apps.services "catalog-service").port }}}
+    - matches:
+        - path: {type: PathPrefix, value: /}
+      filters:
+        - type: ExtensionRef
+          extensionRef: {group: traefik.io, kind: Middleware, name: hsts}
+      backendRefs:
+        - {name: web, port: {{ .Values.apps.services.web.port }}}
+{{- end }}

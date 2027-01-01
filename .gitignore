@@ -1,0 +1,16 @@
+# Constructions et dépendances
+target/
+node_modules/
+dist/
+
+# Rapports et résultats d'essais
+reports/
+coverage/
+test-results/
+playwright-report/
+tests/load/results/
+
+# Fichiers locaux
+infra/cluster/.local/
+.env
+*.log

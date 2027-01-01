@@ -1,0 +1,125 @@
+name: CI
+
+# Intégration continue : construction, tests, contrats, charts et sécurité.
+# « ci-gate » est le seul contrôle à exiger sur main.
+
+on:
+  pull_request:
+  # Sur main et pour une version, cd.yml l'appelle et attend son résultat.
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      modules: ${{ steps.scan.outputs.modules }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: scan
+        run: |
+          modules="$(bash .github/scripts/detect-modules.sh)"
+          # Sans module, la matrice de « build » serait vide et rien ne serait testé.
+          [ "$modules" != "[]" ] || { echo "::error::Aucun module détecté."; exit 1; }
+          echo "modules=$modules" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build (${{ matrix.module.name }})
+    needs: detect
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJson(needs.detect.outputs.modules) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: JDK 21
+        if: matrix.module.type == 'maven'
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          # Un cache par module : avec une clé commune, seul le premier job l'enregistre.
+          cache-dependency-path: ${{ matrix.module.path }}/pom.xml
+
+      - name: Node (.nvmrc du module)
+        if: matrix.module.type == 'node'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: ${{ matrix.module.path }}/.nvmrc
+
+      - name: Construire et tester
+        env:
+          MODULE_PATH: ${{ matrix.module.path }}
+          MODULE_TYPE: ${{ matrix.module.type }}
+        run: bash .github/scripts/build-and-test.sh "$MODULE_PATH" "$MODULE_TYPE"
+
+      - name: Garder les rapports de tests et de couverture
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-${{ matrix.module.name }}
+          path: |
+            ${{ matrix.module.path }}/target/surefire-reports/**
+            ${{ matrix.module.path }}/target/site/jacoco/**
+            ${{ matrix.module.path }}/coverage/**
+            ${{ matrix.module.path }}/test-results/vitest.xml
+          if-no-files-found: ignore
+          retention-days: 30
+
+  contracts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: bash .github/scripts/check-contracts.sh
+
+  charts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: settings
+        run: |
+          source infra/cluster/cluster-settings.sh
+          echo "helm=$HELM_VERSION" >> "$GITHUB_OUTPUT"
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ steps.settings.outputs.helm }}
+      - run: bash .github/scripts/check-charts.sh
+
+  security:
+    uses: ./.github/workflows/security.yml
+
+  ci-gate:
+    needs: [detect, build, contracts, charts, security]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Tous les jobs doivent avoir réussi
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key) : \(.value.result)"' <<<"$RESULTS"
+          jq -e 'all(.[]; .result == "success")' <<<"$RESULTS" >/dev/null

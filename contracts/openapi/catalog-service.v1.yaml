@@ -1,0 +1,458 @@
+openapi: 3.1.0
+info:
+  title: Collector.shop, API du catalogue
+  version: 1.0.0
+  description: |
+    API de catalog-service, servie sous https://<hôte>/api.
+    Les erreurs suivent la RFC 9457 (application/problem+json).
+    Les numéros US renvoient à docs/prototype/backlog.md.
+servers:
+  - url: /api
+security:
+  - keycloak: []
+tags:
+  - name: Catalogue public
+  - name: Espace vendeur
+  - name: Back-office
+
+paths:
+  /categories:
+    get:
+      tags: [Catalogue public]
+      operationId: listCategories
+      summary: Les catégories proposées au filtre et au dépôt
+      security: []
+      responses:
+        '200':
+          description: Les catégories, par ordre alphabétique de libellé
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Category' }
+
+  /articles:
+    get:
+      tags: [Catalogue public]
+      operationId: listOnlineArticles
+      summary: US5.1, seulement les articles en ligne, du plus récent au plus ancien
+      security: []
+      parameters:
+        - name: category
+          in: query
+          description: Code d'une catégorie ; absent, toutes
+          schema: { type: string, maxLength: 32 }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 12 }
+      responses:
+        '200':
+          description: Une page du catalogue
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ArticlePage' }
+        '400': { $ref: '#/components/responses/ValidationProblem' }
+    post:
+      tags: [Espace vendeur]
+      operationId: submitArticle
+      summary: US1, déposer un article (rôle SELLER)
+      requestBody: { $ref: '#/components/requestBodies/ArticleForm' }
+      responses:
+        '201':
+          description: Article enregistré, en contrôle
+          headers:
+            Location:
+              description: /api/me/articles/{id}
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SellerArticle' }
+        '400': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '413': { $ref: '#/components/responses/Problem' }
+
+  /articles/{articleId}:
+    parameters: [{ $ref: '#/components/parameters/ArticleId' }]
+    get:
+      tags: [Catalogue public]
+      operationId: getOnlineArticle
+      summary: US5.2 et US5.3
+      security: []
+      responses:
+        '200':
+          description: L'article en ligne
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Article' }
+        '404':
+          description: Article inconnu ou pas en ligne, sans dire lequel des deux
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /articles/{articleId}/photos/{photoId}:
+    parameters:
+      - $ref: '#/components/parameters/ArticleId'
+      - name: photoId
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Catalogue public]
+      operationId: getPhoto
+      summary: Ouverte à tous si l'article est en ligne ; sinon à son vendeur et à l'admin, 404 pour les autres
+      security: [{}, { keycloak: [] }]
+      responses:
+        '200':
+          description: La photo, réencodée en JPEG sans ses métadonnées
+          content:
+            image/jpeg:
+              schema: { type: string, contentMediaType: image/jpeg }
+        '404': { $ref: '#/components/responses/Problem' }
+
+  /me/articles:
+    get:
+      tags: [Espace vendeur]
+      operationId: listMyArticles
+      summary: US4.1, les articles du vendeur connecté, du plus récent au plus ancien (rôle SELLER)
+      responses:
+        '200':
+          description: Ses articles, tous états confondus
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/SellerArticle' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+
+  /me/articles/{articleId}:
+    parameters: [{ $ref: '#/components/parameters/ArticleId' }]
+    get:
+      tags: [Espace vendeur]
+      operationId: getMyArticle
+      summary: US4.1 et US4.3
+      responses:
+        '200':
+          description: Son article
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SellerArticle' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403':
+          description: Pas vendeur, ou l'article est à un autre vendeur
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+    put:
+      tags: [Espace vendeur]
+      operationId: correctArticle
+      summary: US4.2, corriger un article refusé ; il repasse en contrôle
+      requestBody: { $ref: '#/components/requestBodies/ArticleForm' }
+      responses:
+        '200':
+          description: Article corrigé, en contrôle
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SellerArticle' }
+        '400': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409':
+          description: L'article n'est pas refusé, ou il a changé entre-temps
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /admin/articles/needs-review:
+    get:
+      tags: [Back-office]
+      operationId: listArticlesToReview
+      summary: US3.1, les articles à vérifier, du plus ancien au plus récent (rôle ADMIN)
+      responses:
+        '200':
+          description: Les articles à vérifier
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/ReviewArticle' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+
+  /admin/articles/{articleId}/decision:
+    parameters: [{ $ref: '#/components/parameters/ArticleId' }]
+    post:
+      tags: [Back-office]
+      operationId: decideArticle
+      summary: US3.2, accepter ou refuser un article à vérifier (rôle ADMIN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Decision' }
+      responses:
+        '200':
+          description: La décision est appliquée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewArticle' }
+        '400': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409':
+          description: L'article n'est plus à vérifier
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /admin/articles/{articleId}/withdrawal:
+    parameters: [{ $ref: '#/components/parameters/ArticleId' }]
+    post:
+      tags: [Back-office]
+      operationId: withdrawArticle
+      summary: US3.4, retirer de la vente un article en ligne (rôle ADMIN)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Withdrawal' }
+      responses:
+        '200':
+          description: L'article est refusé, avec le motif, et quitte le catalogue
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewArticle' }
+        '400': { $ref: '#/components/responses/ValidationProblem' }
+        '401': { $ref: '#/components/responses/Problem' }
+        '403': { $ref: '#/components/responses/Problem' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409':
+          description: L'article n'est pas en ligne, ou il a changé entre-temps
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+components:
+  securitySchemes:
+    keycloak:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Jeton d'accès de Keycloak, realm collector. Le service vérifie la signature, l'émetteur,
+        l'expiration et l'audience catalog-service. Les rôles sont dans realm_access.roles :
+        BUYER, SELLER, ADMIN.
+
+  parameters:
+    ArticleId:
+      name: articleId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  requestBodies:
+    ArticleForm:
+      required: true
+      content:
+        multipart/form-data:
+          schema:
+            type: object
+            required: [article, photos]
+            properties:
+              article: { $ref: '#/components/schemas/ArticleInput' }
+              photos:
+                description: De 2 à 6 fichiers JPEG ou PNG, 5 Mo chacun ; le contenu est vérifié, pas l'extension
+                type: array
+                minItems: 2
+                maxItems: 6
+                items: { type: string, contentMediaType: application/octet-stream }
+          encoding:
+            article: { contentType: application/json }
+            photos: { contentType: 'image/jpeg, image/png' }
+
+  responses:
+    Problem:
+      description: Erreur
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    ValidationProblem:
+      description: Une ou plusieurs erreurs de saisie, toutes indiquées (US1.2)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/ValidationProblem' }
+
+  schemas:
+    Category:
+      type: object
+      required: [code, label]
+      properties:
+        code: { type: string, examples: [FIGURINE] }
+        label: { type: string, examples: [Figurines] }
+
+    Price:
+      description: Montant en euros, deux décimales au plus
+      type: number
+      minimum: 0
+      maximum: 99999.99
+
+    ArticleInput:
+      type: object
+      additionalProperties: false
+      required: [title, description, categoryCode, price, shippingCost]
+      properties:
+        title: { type: string, minLength: 3, maxLength: 120 }
+        description:
+          description: Le minimum de 50 caractères est une règle de contrôle (US2.2), pas une erreur de saisie
+          type: string
+          minLength: 1
+          maxLength: 5000
+        categoryCode: { type: string, maxLength: 32 }
+        price:
+          allOf: [{ $ref: '#/components/schemas/Price' }]
+          description: Strictement positif
+          exclusiveMinimum: 0
+        shippingCost:
+          allOf: [{ $ref: '#/components/schemas/Price' }]
+          description: 0 accepté
+
+    ArticleStatus:
+      type: string
+      enum: [PENDING_SCREENING, ONLINE, REJECTED, NEEDS_REVIEW]
+
+    ReasonCode:
+      type: string
+      enum: [EMAIL_FOUND, PHONE_FOUND, DESCRIPTION_TOO_SHORT, PRICE_ABOVE_CEILING, CATEGORY_WITHOUT_CEILING]
+
+    ArticleSummary:
+      type: object
+      required: [id, title, category, price, shippingCost, coverPhotoUrl, publishedAt]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        category: { $ref: '#/components/schemas/Category' }
+        price: { $ref: '#/components/schemas/Price' }
+        shippingCost: { $ref: '#/components/schemas/Price' }
+        coverPhotoUrl:
+          type: string
+          examples: [/api/articles/6d0c1a52-3b0e-4a57-9a53-2f7f1f5b8c10/photos/0c6f…]
+        publishedAt: { type: string, format: date-time }
+
+    ArticlePage:
+      type: object
+      required: [items, page, size, totalItems, totalPages]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/ArticleSummary' }
+        page: { type: integer }
+        size: { type: integer }
+        totalItems: { type: integer }
+        totalPages: { type: integer }
+
+    Article:
+      type: object
+      required: [id, title, description, category, price, shippingCost, photoUrls, sellerName, publishedAt]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string }
+        category: { $ref: '#/components/schemas/Category' }
+        price: { $ref: '#/components/schemas/Price' }
+        shippingCost: { $ref: '#/components/schemas/Price' }
+        photoUrls: { type: array, items: { type: string } }
+        sellerName:
+          description: Pseudonyme du vendeur, toujours un particulier
+          type: string
+        publishedAt: { type: string, format: date-time }
+
+    SellerArticle:
+      type: object
+      required: [id, title, description, category, price, shippingCost, photoUrls, status, revision, reasons, submittedAt]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string }
+        category: { $ref: '#/components/schemas/Category' }
+        price: { $ref: '#/components/schemas/Price' }
+        shippingCost: { $ref: '#/components/schemas/Price' }
+        photoUrls: { type: array, items: { type: string } }
+        status: { $ref: '#/components/schemas/ArticleStatus' }
+        revision: { type: integer, minimum: 1 }
+        reasons: { type: array, items: { $ref: '#/components/schemas/ReasonCode' } }
+        reviewComment:
+          description: Motif écrit par l'admin, quand il a refusé ou retiré de la vente
+          type: string
+        submittedAt: { type: string, format: date-time }
+        publishedAt: { type: string, format: date-time }
+
+    ReviewArticle:
+      allOf:
+        - $ref: '#/components/schemas/SellerArticle'
+        - type: object
+          required: [sellerName]
+          properties:
+            sellerName: { type: string }
+
+    Decision:
+      type: object
+      additionalProperties: false
+      required: [outcome]
+      properties:
+        outcome: { type: string, enum: [APPROVE, REJECT] }
+        comment:
+          description: Obligatoire pour REJECT
+          type: string
+          minLength: 5
+          maxLength: 500
+
+    Withdrawal:
+      type: object
+      additionalProperties: false
+      required: [comment]
+      properties:
+        comment:
+          description: Le motif, que le vendeur lira
+          type: string
+          minLength: 5
+          maxLength: 500
+
+    Problem:
+      type: object
+      required: [title, status]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        instance: { type: string }
+        code:
+          description: Code stable, que le site traduit
+          type: string
+          examples: [ARTICLE_NOT_FOUND, NOT_ARTICLE_OWNER, ARTICLE_NOT_REJECTED, ARTICLE_NOT_IN_REVIEW, ARTICLE_NOT_ONLINE]
+
+    ValidationProblem:
+      allOf:
+        - $ref: '#/components/schemas/Problem'
+        - type: object
+          required: [errors]
+          properties:
+            errors:
+              type: array
+              minItems: 1
+              items:
+                type: object
+                required: [field, code]
+                properties:
+                  field: { type: string, examples: [title, 'photos[1]'] }
+                  code:
+                    type: string
+                    examples: [REQUIRED, TOO_SHORT, TOO_LONG, OUT_OF_RANGE, UNKNOWN_CATEGORY, TOO_FEW_PHOTOS, TOO_MANY_PHOTOS, NOT_AN_IMAGE, FILE_TOO_LARGE, IMAGE_TOO_LARGE]

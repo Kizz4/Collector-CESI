@@ -1,0 +1,5 @@
+apiVersion: v2
+name: collector-monitoring
+description: Prometheus et Grafana de Collector.shop
+type: application
+version: 0.1.0

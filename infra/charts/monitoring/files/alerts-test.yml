@@ -1,0 +1,109 @@
+# Cas d'essai d'alerts.yml, joués sans cluster :
+#   promtool test rules alerts-test.yml
+# « 1x10 » : la valeur 1, puis 10 fois encore. « stale » : la série s'arrête. « 0+6x10 » : part de
+# 0 et augmente de 6 à chaque pas.
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: un service disparu ou muet allume ServiceDown, les autres non
+    interval: 1m
+    input_series:
+      - {series: 'up{app="catalog-service",pod="c"}', values: '1x10'}
+      - {series: 'up{app="moderation-service",pod="m"}', values: '1x3 stale'}
+      - {series: 'up{app="rabbitmq",pod="rabbitmq-0"}', values: '1x3 0x7'}
+      - {series: 'up{app="keycloak",pod="k"}', values: '1x10'}
+      - {series: 'up{app="traefik",pod="t"}', values: '1x10'}
+    alert_rule_test:
+      - {eval_time: 3m, alertname: ServiceDown, exp_alerts: []}
+      - eval_time: 8m
+        alertname: ServiceDown
+        exp_alerts:
+          - exp_labels: {severity: critical, app: moderation-service}
+            exp_annotations:
+              summary: "moderation-service ne répond plus"
+              action: &down "kubectl get pods -A : lire l'état et les événements du pod (describe), puis ses journaux (logs --previous s'il a redémarré)."
+          - exp_labels: {severity: critical, app: rabbitmq}
+            exp_annotations:
+              summary: "rabbitmq ne répond plus"
+              action: *down
+
+  - name: 10 % d'erreurs 5xx allument ApiServerErrors
+    interval: 1m
+    input_series:
+      - {series: 'traefik_service_requests_total{service="collector-api-svc-collector-catalog-service-0@kubernetesgateway",code="200"}', values: '0+90x15'}
+      - {series: 'traefik_service_requests_total{service="collector-api-svc-collector-catalog-service-0@kubernetesgateway",code="500"}', values: '0+10x15'}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ApiServerErrors
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: "Plus de 5 % des réponses de l'API sont des erreurs 5xx"
+              action: "Lire les journaux de catalog-service (filtrer log.level=ERROR), retrouver la requête par son correlationId, vérifier PostgreSQL ; revenir à la version précédente si l'erreur date d'un déploiement."
+
+  - name: 4 % d'erreurs 5xx, ou des erreurs du site seul, n'allument rien
+    interval: 1m
+    input_series:
+      - {series: 'traefik_service_requests_total{service="collector-api-svc-collector-catalog-service-0@kubernetesgateway",code="200"}', values: '0+96x15'}
+      - {series: 'traefik_service_requests_total{service="collector-api-svc-collector-catalog-service-0@kubernetesgateway",code="500"}', values: '0+4x15'}
+      - {series: 'traefik_service_requests_total{service="collector-site-svc-collector-web-0@kubernetesgateway",code="503"}', values: '0+50x15'}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: ApiServerErrors, exp_alerts: []}
+
+  - name: des réponses entre 500 ms et 1 s à l'entrée allument ApiSlow, même si le service se croit rapide
+    interval: 1m
+    input_series:
+      - {series: 'http_server_requests_seconds_bucket{app="catalog-service",uri="/api/articles",le="0.5"}', values: '0+100x15'}
+      - {series: 'http_server_requests_seconds_bucket{app="catalog-service",uri="/api/articles",le="+Inf"}', values: '0+100x15'}
+      - {series: 'traefik_service_request_duration_seconds_bucket{service="collector-api-svc-collector-catalog-service-0@kubernetesgateway",le="0.5"}', values: '0+10x15'}
+      - {series: 'traefik_service_request_duration_seconds_bucket{service="collector-api-svc-collector-catalog-service-0@kubernetesgateway",le="1.0"}', values: '0+100x15'}
+      - {series: 'traefik_service_request_duration_seconds_bucket{service="collector-api-svc-collector-catalog-service-0@kubernetesgateway",le="+Inf"}', values: '0+100x15'}
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ApiSlow
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "95 % des réponses de l'API ne tiennent plus sous 500 ms"
+              action: "Regarder le CPU et le nombre de copies : si le HPA est au maximum, augmenter maxReplicas ; sinon comparer avec http_server_requests_seconds : si le service est rapide, l'attente est devant lui ; s'il est lent, chercher la requête et l'état de PostgreSQL."
+
+  - name: des réponses sous 500 ms n'allument rien
+    interval: 1m
+    input_series:
+      - {series: 'traefik_service_request_duration_seconds_bucket{service="collector-api-svc-collector-catalog-service-0@kubernetesgateway",le="0.5"}', values: '0+99x15'}
+      - {series: 'traefik_service_request_duration_seconds_bucket{service="collector-api-svc-collector-catalog-service-0@kubernetesgateway",le="1.0"}', values: '0+100x15'}
+      - {series: 'traefik_service_request_duration_seconds_bucket{service="collector-api-svc-collector-catalog-service-0@kubernetesgateway",le="+Inf"}', values: '0+100x15'}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: ApiSlow, exp_alerts: []}
+
+  - name: un message en .dlq allume l'alerte, la file vidée l'éteint
+    interval: 1m
+    input_series:
+      - {series: 'rabbitmq_detailed_queue_messages{queue="catalog-service.events.dlq"}', values: '0x5 1x10 0x10'}
+      - {series: 'rabbitmq_detailed_queue_messages{queue="catalog-service.events"}', values: '7x25'}
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: DeadLetterQueueNotEmpty
+        exp_alerts:
+          - exp_labels: {severity: critical, queue: catalog-service.events.dlq}
+            exp_annotations:
+              summary: "Des messages sont mis de côté dans catalog-service.events.dlq"
+              action: "Lire les journaux du service de la file pour la cause, corriger, puis remettre les messages dans la file principale. Un article concerné reste « en contrôle » tant que ce n'est pas fait."
+      - {eval_time: 20m, alertname: DeadLetterQueueNotEmpty, exp_alerts: []}
+
+  - name: un événement bloqué plus d'une minute allume OutboxLate, une attente brève non
+    interval: 15s
+    input_series:
+      - {series: 'collector_outbox_pending{pod="a"}', values: '0x3 2x2 0x3 3x12'}
+    alert_rule_test:
+      - {eval_time: 1m30s, alertname: OutboxLate, exp_alerts: []}
+      - eval_time: 5m
+        alertname: OutboxLate
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Des événements attendent dans l'outbox depuis plus d'une minute"
+              action: "Vérifier que RabbitMQ répond (kubectl get pod rabbitmq-0) et lire les journaux de catalog-service. Les dépôts sont gardés et partiront au retour du broker."

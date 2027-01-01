@@ -1,0 +1,206 @@
+name: CD
+
+# Livraison : images scannées puis publiées sur GHCR, avec leur SBOM, puis déploiement
+# dans un cluster Minikube jetable et essais sur ce cluster.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cd-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Un push direct sur main passe par les mêmes contrôles qu'une pull request.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      modules: ${{ steps.scan.outputs.modules }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: scan
+        run: |
+          modules="$(bash .github/scripts/detect-modules.sh | jq -c 'map(select(.dockerfile))')"
+          [ "$modules" != "[]" ] || { echo "::error::Aucun module avec un Dockerfile."; exit 1; }
+          echo "modules=$modules" >> "$GITHUB_OUTPUT"
+
+  images:
+    name: image (${{ matrix.module.name }})
+    needs: [ci, detect]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJson(needs.detect.outputs.modules) }}
+    env:
+      MODULE_PATH: ${{ matrix.module.path }}
+      MODULE_NAME: ${{ matrix.module.name }}
+      MODULE_TYPE: ${{ matrix.module.type }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # L'étiquette d'un commit n'est jamais réécrite : si elle existe, cette image est reprise.
+      - name: Construire, ou reprendre l'image déjà publiée de ce commit
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/$MODULE_NAME"
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          if docker pull --quiet "$image:sha-$GITHUB_SHA"; then
+            echo "PUBLISHED=true" >> "$GITHUB_ENV"
+          else
+            bash .github/scripts/build-image.sh "$MODULE_PATH" "$image:sha-$GITHUB_SHA"
+          fi
+
+      - name: Scanner et écrire le SBOM
+        run: bash .github/scripts/scan-image.sh "$IMAGE:sha-$GITHUB_SHA" "$MODULE_NAME" "$MODULE_TYPE"
+
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.module.name }}
+          path: |
+            reports/sbom-*.cdx.json
+            reports/trivy-image-*.json
+          if-no-files-found: ignore
+          retention-days: 90
+
+      # Seulement après le scan : une image avec une faille bloquante n'est pas publiée.
+      - name: Publier
+        if: env.PUBLISHED != 'true'
+        run: docker push "$IMAGE:sha-$GITHUB_SHA"
+
+  cluster:
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    env:
+      # Variables du dépôt, facultatives. Vides : les valeurs de cluster-settings.sh.
+      # Runner d'un dépôt privé gratuit : COLLECTOR_CPUS=2, COLLECTOR_MEMORY_MIB=5120.
+      COLLECTOR_CPUS: ${{ vars.COLLECTOR_CPUS }}
+      COLLECTOR_MEMORY_MIB: ${{ vars.COLLECTOR_MEMORY_MIB }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - id: settings
+        run: |
+          source infra/cluster/cluster-settings.sh
+          echo "minikube=$MINIKUBE_VERSION" >> "$GITHUB_OUTPUT"
+          echo "helm=$HELM_VERSION" >> "$GITHUB_OUTPUT"
+
+      - uses: medyagh/setup-minikube@e9e035a86bbc3caea26a450bd4dbf9d0c453682e # v0.0.21
+        with:
+          minikube-version: ${{ steps.settings.outputs.minikube }}
+          start: false
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ steps.settings.outputs.helm }}
+      # Pour les tests d'acceptation (Playwright).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: apps/web/.nvmrc
+
+      - name: Démarrer le cluster
+        run: bash infra/cluster/start-cluster.sh
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Les images déployées sont celles qui viennent d'être scannées et publiées.
+      - name: Charger les images dans le cluster
+        run: bash .github/scripts/load-images.sh "ghcr.io/${GITHUB_REPOSITORY,,}" "sha-$GITHUB_SHA"
+      - name: Déployer
+        run: bash infra/cluster/deploy.sh
+      - name: Tests d'acceptation
+        run: bash tests/acceptance/run.sh
+      # Charge complète avant une version, courte à chaque fusion.
+      - name: Charge
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            bash tests/load/run.sh
+          else
+            bash tests/load/run.sh --short
+          fi
+      - name: Pannes provoquées
+        run: bash tests/resilience/run.sh
+      - name: Scan ZAP de base
+        run: bash .github/scripts/scan-zap.sh
+
+      - name: État du cluster
+        if: always()
+        run: |
+          source infra/cluster/cluster-settings.sh
+          cluster_kubectl get pods,svc,hpa -A || true
+          cluster_kubectl describe node || true
+
+      # Les rapports seulement : les traces de Playwright peuvent contenir des jetons.
+      - name: Garder les rapports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cluster-reports
+          path: |
+            reports/zap.*
+            reports/acceptance/results.md
+            reports/resilience/summary.md
+            tests/load/results/**
+          if-no-files-found: ignore
+          retention-days: 30
+
+  # La version n'est posée qu'après les essais, sur les images mêmes qui ont été essayées.
+  release:
+    needs: [detect, cluster]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Étiqueter la version
+        env:
+          MODULES: ${{ needs.detect.outputs.modules }}
+        run: |
+          for name in $(jq -r '.[].name' <<<"$MODULES"); do
+            image="ghcr.io/${GITHUB_REPOSITORY,,}/$name"
+            if docker manifest inspect "$image:$GITHUB_REF_NAME" >/dev/null 2>&1; then
+              echo "::error::$image:$GITHUB_REF_NAME existe déjà : une version n'est jamais réécrite."
+              exit 1
+            fi
+            docker pull --quiet "$image:sha-$GITHUB_SHA"
+            docker tag "$image:sha-$GITHUB_SHA" "$image:$GITHUB_REF_NAME"
+            docker push "$image:$GITHUB_REF_NAME"
+          done

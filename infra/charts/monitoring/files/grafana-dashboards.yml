@@ -1,0 +1,8 @@
+# Un tableau modifié à l'écran ne s'enregistre pas : le fichier du dépôt reste le seul.
+apiVersion: 1
+providers:
+  - name: collector
+    type: file
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

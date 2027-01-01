@@ -1,0 +1,5 @@
+apiVersion: v2
+name: collector-data
+description: PostgreSQL et RabbitMQ de Collector.shop
+type: application
+version: 0.1.0

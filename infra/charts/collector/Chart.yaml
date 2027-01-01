@@ -1,0 +1,5 @@
+apiVersion: v2
+name: collector
+description: Identité, entrée HTTPS, politiques réseau et applications de Collector.shop
+type: application
+version: 0.1.0

@@ -1,0 +1,47 @@
+# Traefik : seule entrée du cluster, par l'API Gateway (chart 43.4.0, Traefik 3.8).
+deployment:
+  replicas: 1
+api:
+  dashboard: false
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+# La Gateway est déclarée par le chart collector ; le chart de Traefik n'en crée pas.
+gateway:
+  enabled: false
+gatewayClass:
+  enabled: true
+ingressClass:
+  enabled: false
+providers:
+  kubernetesIngress:
+    enabled: false
+  # Nécessaire pour les Middleware (débit, taille, HSTS) cités par les HTTPRoute.
+  kubernetesCRD:
+    enabled: true
+  kubernetesGateway:
+    enabled: true
+    statusAddress:
+      hostname: collector.localhost
+      service:
+        enabled: false
+ports:
+  web:
+    expose:
+      default: false
+  websecure:
+    nodePort: 30443
+service:
+  spec:
+    type: NodePort
+    # Garde l'adresse de chaque client : sans cela, la limite de débit vaut pour tous ensemble.
+    externalTrafficPolicy: Local
+# Tranches autour du seuil de 500 ms (NF1) : celles de Traefik sautent de 0,3 à 1,2 s.
+metrics:
+  prometheus:
+    buckets: "0.01,0.05,0.1,0.25,0.5,1.0,2.5,5.0"
+# La version TLS minimale se règle sur l'écoute de la Gateway (charts/collector, tlsMinVersion) :
+# une TLSOption « default » n'agit pas sur elle.
+resources:
+  requests: {cpu: 100m, memory: 96Mi}
+  limits: {cpu: "1", memory: 256Mi}

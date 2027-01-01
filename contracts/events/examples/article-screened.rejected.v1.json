@@ -1,0 +1,16 @@
+{
+  "eventId": "0b7c2f3e-58c1-4a5f-8c0e-5a1f0a9d1e03",
+  "eventType": "ArticleScreened",
+  "eventVersion": 1,
+  "correlationId": "9f2c4f0e-6f0b-4c38-9c55-0d6a5f0f7a11",
+  "occurredAt": "2027-01-04T09:15:01Z",
+  "payload": {
+    "articleId": "6d0c1a52-3b0e-4a57-9a53-2f7f1f5b8c10",
+    "revision": 1,
+    "verdict": "REJECTED",
+    "reasons": [
+      "PHONE_FOUND",
+      "DESCRIPTION_TOO_SHORT"
+    ]
+  }
+}

@@ -1,0 +1,49 @@
+# RabbitMQ vient de SPRING_RABBITMQ_* ; sans elles, celui du poste.
+# Les plafonds se remplacent par /app/config/application.yaml (Spring lit ./config/ depuis /app).
+spring:
+  application:
+    name: moderation-service
+  rabbitmq:
+    connection-timeout: 5s # 60 s par défaut : la sonde « prêt » attendrait autant.
+    # L'accusé de réception attend que RabbitMQ ait confirmé le verdict, et rangé le message dans une file.
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+    listener:
+      simple:
+        prefetch: 10
+
+moderation:
+  retry-delay: 5s
+  max-retries: 3
+  # Prix maximal en euros par catégorie ; au-delà, un admin tranche.
+  price-ceilings:
+    FIGURINE: 500
+    SNEAKERS: 800
+    POSTER: 300
+    VIDEOTAPE: 150
+
+server:
+  port: 8081
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState,listener
+        readiness:
+          include: readinessState,rabbit
+
+logging:
+  structured:
+    format:
+      console: ecs

@@ -1,0 +1,168 @@
+{{- /*
+Un seul gabarit pour les trois applications : ce qui les distingue est dans values.yaml
+(ports, Secret RabbitMQ, copies). Les variables propres à un service suivent le tableau du plan.
+*/}}
+{{- if .Values.apps.enabled }}
+{{- range $name, $app := .Values.apps.services }}
+{{- /* Les services Spring ont un port de gestion et actuator ; le site, une seule adresse. */}}
+{{- $probePort := ternary "management" "http" (hasKey $app "managementPort") }}
+{{- $livenessPath := $app.healthPath | default "/actuator/health/liveness" }}
+{{- $readinessPath := $app.healthPath | default "/actuator/health/readiness" }}
+{{- $config := "" }}
+{{- with $app.priceCeilings }}
+{{- $config = dict "moderation" (dict "price-ceilings" .) | toYaml }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $name }}-config
+data:
+  application.yaml: |
+    {{- $config | nindent 4 }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  {{- if not $app.autoscaling }}
+  replicas: {{ $app.replicas }}
+  {{- end }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+        app.kubernetes.io/part-of: collector
+      annotations:
+        # Passée par deploy.sh : change quand l'image est rechargée sous la même étiquette.
+        collector/image-id: {{ index $.Values.apps.imageIds $name | default "inconnue" | quote }}
+        {{- with $config }}
+        checksum/config: {{ . | sha256sum }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: {{ $name }}
+          image: {{ printf "%s/%s:%s" $.Values.apps.imagePrefix $name $.Values.apps.imageTag }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            {{- if $app.port }}
+            - {name: http, containerPort: {{ $app.port }}}
+            {{- end }}
+            {{- if $app.managementPort }}
+            - {name: management, containerPort: {{ $app.managementPort }}}
+            {{- end }}
+          {{- if $app.rabbitmqSecret }}
+          env:
+            - {name: SPRING_RABBITMQ_HOST, value: {{ $.Values.apps.rabbitmqHost }}}
+            - {name: SPRING_RABBITMQ_PORT, value: "5672"}
+            - name: SPRING_RABBITMQ_USERNAME
+              valueFrom:
+                secretKeyRef: {name: {{ $app.rabbitmqSecret }}, key: username}
+            - name: SPRING_RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ $app.rabbitmqSecret }}, key: password}
+            {{- if eq $name "catalog-service" }}
+            - {name: SPRING_DATASOURCE_URL, value: {{ $.Values.apps.database.url | quote }}}
+            - name: SPRING_DATASOURCE_USERNAME
+              valueFrom:
+                secretKeyRef: {name: {{ $.Values.apps.database.secret }}, key: username}
+            - name: SPRING_DATASOURCE_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ $.Values.apps.database.secret }}, key: password}
+            - {name: KEYCLOAK_ISSUER, value: {{ printf "%s/auth/realms/collector" $.Values.publicUrl | quote }}}
+            - {name: KEYCLOAK_JWKS_URI, value: "http://keycloak:8080/auth/realms/collector/protocol/openid-connect/certs"}
+            {{- end }}
+          {{- end }}
+          startupProbe:
+            httpGet: {path: {{ $livenessPath }}, port: {{ $probePort }}}
+            periodSeconds: 5
+            failureThreshold: 36
+          livenessProbe:
+            httpGet: {path: {{ $livenessPath }}, port: {{ $probePort }}}
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: {path: {{ $readinessPath }}, port: {{ $probePort }}}
+            periodSeconds: 5
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
+          resources:
+            {{- toYaml $app.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+            {{- if $config }}
+            - {name: config, mountPath: /app/config, readOnly: true}
+            {{- end }}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+        {{- if $config }}
+        - name: config
+          configMap: {name: {{ $name }}-config}
+        {{- end }}
+{{- if $app.port }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  selector:
+    app.kubernetes.io/name: {{ $name }}
+  ports:
+    - {name: http, port: {{ $app.port }}, targetPort: http}
+{{- end }}
+{{- with $app.autoscaling }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ $name }}
+spec:
+  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: {{ $name }}}
+  minReplicas: {{ .minReplicas }}
+  maxReplicas: {{ .maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: {type: Utilization, averageUtilization: {{ .cpu }}}
+{{- end }}
+{{- if $app.minAvailable }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+spec:
+  minAvailable: {{ $app.minAvailable }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ $name }}
+{{- end }}
+{{- end }}
+{{- end }}

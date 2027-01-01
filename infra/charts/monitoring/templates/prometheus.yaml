@@ -1,0 +1,122 @@
+{{- $config := .Files.Get "files/prometheus.yml" }}
+{{- $alerts := .Files.Get "files/alerts.yml" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: prometheus
+{{- /* Lire les pods, et rien d'autre, dans les deux espaces de noms surveillés. */}}
+{{- range $namespace := list .Release.Namespace .Values.traefikNamespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: prometheus-read-pods
+  namespace: {{ $namespace }}
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: prometheus-read-pods
+  namespace: {{ $namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: prometheus
+    namespace: {{ $.Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: prometheus-read-pods
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prometheus-config
+data:
+  prometheus.yml: |
+    {{- $config | nindent 4 }}
+  alerts.yml: |
+    {{- $alerts | nindent 4 }}
+---
+# Pour Grafana et les vérifications : Prometheus n'a pas de mot de passe, il n'est pas publié.
+apiVersion: v1
+kind: Service
+metadata:
+  name: prometheus
+spec:
+  selector:
+    app.kubernetes.io/name: prometheus
+  ports:
+    - {name: http, port: 9090, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prometheus
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: prometheus
+        app.kubernetes.io/part-of: collector
+      annotations:
+        checksum/config: {{ printf "%s%s" $config $alerts | sha256sum }}
+    spec:
+      serviceAccountName: prometheus
+      # Seul pod qui garde un jeton : il s'en sert pour trouver les pods.
+      automountServiceAccountToken: true
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        # 65534 : le compte nobody de l'image.
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: prometheus
+          image: {{ .Values.prometheus.image }}
+          args:
+            - --config.file=/etc/prometheus/prometheus.yml
+            - --storage.tsdb.path=/prometheus
+            - --storage.tsdb.retention.time={{ .Values.prometheus.retention }}
+            - --storage.tsdb.retention.size={{ .Values.prometheus.retentionSize }}
+          ports:
+            - {name: http, containerPort: 9090}
+          startupProbe:
+            httpGet: {path: /-/ready, port: http}
+            periodSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /-/ready, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /-/healthy, port: http}
+            periodSeconds: 10
+          resources:
+            {{- toYaml .Values.prometheus.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: config, mountPath: /etc/prometheus, readOnly: true}
+            - {name: data, mountPath: /prometheus}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap: {name: prometheus-config}
+        - {name: data, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}

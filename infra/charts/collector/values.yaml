@@ -1,0 +1,74 @@
+# Adresse unique, la même dans et hors du cluster. deploy.sh la passe depuis cluster-settings.sh.
+host: collector.localhost
+publicUrl: https://collector.localhost:30443
+
+# Émetteur de certificats créé par deploy.sh (infra/cluster/certificate-authority.yaml).
+clusterIssuer: collector-ca
+
+tlsMinVersion: VersionTLS12
+
+gateway:
+  className: traefik
+  namespace: traefik
+  # Port du conteneur Traefik derrière le NodePort (point d'entrée websecure).
+  listenerPort: 8443
+
+# Limites à l'entrée, par adresse source. Traefik la voit grâce à externalTrafficPolicy: Local
+# (infra/cluster/traefik-values.yaml) ; tous les programmes de ce poste partagent la même.
+limits:
+  write: {average: 10, burst: 20}   # POST et PUT de /api, par seconde
+  login: {average: 5, burst: 20}    # pages de connexion Keycloak, par seconde
+  maxRequestBodyBytes: 33554432     # 32 Mio
+  hstsSeconds: 31536000
+  permissionsPolicy: "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+
+keycloak:
+  image: quay.io/keycloak/keycloak:26.8.4
+  trustedProxies: 10.244.0.0/16     # réseau des pods de Minikube : Traefik y est
+  # Secrets créés par deploy.sh.
+  adminSecret: keycloak-admin        # clés username, password
+  demoUsersSecret: keycloak-demo-users  # clé password
+  demoAdminSecret: keycloak-demo-admin  # clé password, pour admin-collector seul
+  resources:
+    requests: {cpu: 250m, memory: 768Mi}
+    limits: {cpu: "1", memory: 1Gi}
+
+# Applications : désactivées tant que leurs images n'existent pas dans le cluster ; deploy.sh
+# passe enabled=true quand elles y sont toutes.
+apps:
+  enabled: false
+  imageTag: dev
+  imagePrefix: collector
+  imageIds: {}   # rempli par deploy.sh, par service
+  database:
+    url: jdbc:postgresql://postgresql:5432/catalog
+    secret: catalog-db
+  rabbitmqHost: rabbitmq
+  services:
+    catalog-service:
+      port: 8080
+      managementPort: 8081
+      rabbitmqSecret: catalog-rabbitmq
+      autoscaling: {minReplicas: 2, maxReplicas: 5, cpu: 70}
+      minAvailable: 1
+      resources:
+        requests: {cpu: 250m, memory: 384Mi}
+        limits: {cpu: "1", memory: 640Mi}
+    moderation-service:
+      managementPort: 8081
+      rabbitmqSecret: moderation-rabbitmq
+      # Plafonds de prix en euros, montés dans /app/config/application.yaml : ils remplacent
+      # ceux de l'image sans la reconstruire.
+      priceCeilings: {FIGURINE: 500, SNEAKERS: 800, POSTER: 300, VIDEOTAPE: 150}
+      autoscaling: {minReplicas: 1, maxReplicas: 3, cpu: 70}
+      resources:
+        requests: {cpu: 100m, memory: 256Mi}
+        limits: {cpu: 500m, memory: 384Mi}
+    web:
+      port: 8080
+      healthPath: /healthz
+      replicas: 2
+      minAvailable: 1
+      resources:
+        requests: {cpu: 25m, memory: 32Mi}
+        limits: {cpu: 200m, memory: 64Mi}

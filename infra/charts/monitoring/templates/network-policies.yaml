@@ -1,0 +1,80 @@
+{{- /*
+L'espace de noms refuse tout par défaut (chart collector). Ici, les seuls flux de la supervision :
+Prometheus vers chaque cible et vers l'API Kubernetes, Grafana vers Prometheus.
+*/}}
+{{- $flows := list
+  (dict "from" "prometheus" "to" "catalog-service" "port" 8081)
+  (dict "from" "prometheus" "to" "moderation-service" "port" 8081)
+  (dict "from" "prometheus" "to" "rabbitmq" "port" 15692)
+  (dict "from" "prometheus" "to" "keycloak" "port" 9000)
+  (dict "from" "grafana" "to" "prometheus" "port" 9090)
+}}
+{{- range $index, $flow := $flows }}
+{{- if $index }}
+---
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $flow.from }}-to-{{ $flow.to }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: {{ $flow.from }}}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: {{ $flow.to }}}
+      ports:
+        - {protocol: TCP, port: {{ $flow.port }}}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $flow.to }}-from-{{ $flow.from }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: {{ $flow.to }}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: {{ $flow.from }}}
+      ports:
+        - {protocol: TCP, port: {{ $flow.port }}}
+{{- end }}
+{{- $serviceIp := .Values.apiServer.serviceIp }}
+{{- $endpointIp := .Values.apiServer.endpointIp }}
+{{- $endpointPort := .Values.apiServer.endpointPort }}
+{{- with lookup "v1" "Service" "default" "kubernetes" }}
+{{- $serviceIp = .spec.clusterIP }}
+{{- end }}
+{{- with lookup "discovery.k8s.io/v1" "EndpointSlice" "default" "kubernetes" }}
+{{- $endpointIp = index (index .endpoints 0).addresses 0 }}
+{{- $endpointPort = (index .ports 0).port }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-to-traefik-and-apiserver
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: prometheus}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ .Values.traefikNamespace }}}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: traefik}
+      ports:
+        - {protocol: TCP, port: 9100}
+    - to:
+        - ipBlock: {cidr: {{ $serviceIp }}/32}
+      ports:
+        - {protocol: TCP, port: 443}
+    - to:
+        - ipBlock: {cidr: {{ $endpointIp }}/32}
+      ports:
+        - {protocol: TCP, port: {{ $endpointPort }}}

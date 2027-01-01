@@ -1,0 +1,34 @@
+postgresql:
+  image: postgres:17.12-alpine
+  database: catalog
+  # Secret créé par infra/cluster/deploy.sh. Clés : username, password.
+  secret: catalog-db
+  storage: 1Gi
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+
+rabbitmq:
+  image: rabbitmq:4.4.2-management-alpine
+  storage: 1Gi
+  resources:
+    requests: {cpu: 200m, memory: 256Mi}
+    limits: {cpu: "1", memory: 512Mi}
+  # Un compte par service (noms d'après contracts/README.md), avec ses seuls droits.
+  #   secret    : Secret créé par deploy.sh (clés username, password)
+  #   configure : ce qu'il peut déclarer ou supprimer
+  #   write     : où il peut publier ou lier une file
+  #   read      : ce qu'il peut lire ou lier comme source
+  # Expressions régulières : tout ce qu'elles ne nomment pas est refusé. amq.default (échange par
+  # défaut) sert à publier dans sa propre file .retry ; RabbitMQ ne sait pas le limiter par file.
+  accounts:
+    catalog-service:
+      secret: catalog-rabbitmq
+      configure: '^(collector\.(events|dlx)|catalog-service\.events(\.retry|\.dlq)?)$'
+      write: '^(amq\.default|collector\.(events|dlx)|catalog-service\.events(\.retry|\.dlq)?)$'
+      read: '^(collector\.(events|dlx)|catalog-service\.events(\.retry|\.dlq)?)$'
+    moderation-service:
+      secret: moderation-rabbitmq
+      configure: '^(collector\.(events|dlx)|moderation-service\.events(\.retry|\.dlq)?)$'
+      write: '^(amq\.default|collector\.(events|dlx)|moderation-service\.events(\.retry|\.dlq)?)$'
+      read: '^(collector\.(events|dlx)|moderation-service\.events(\.retry|\.dlq)?)$'

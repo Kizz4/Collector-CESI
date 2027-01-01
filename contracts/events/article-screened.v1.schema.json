@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://collector.example/events/article-screened.v1.schema.json",
+  "title": "ArticleScreened",
+  "description": "Le contrôle automatique d'un article est terminé. Publié par moderation-service, lu par catalog-service.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["eventId", "eventType", "eventVersion", "correlationId", "occurredAt", "payload"],
+  "properties": {
+    "eventId": { "type": "string", "format": "uuid" },
+    "eventType": { "const": "ArticleScreened" },
+    "eventVersion": { "const": 1 },
+    "correlationId": {
+      "description": "Repris du message ArticleSubmitted.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["articleId", "revision", "verdict", "reasons"],
+      "properties": {
+        "articleId": { "type": "string", "format": "uuid" },
+        "revision": {
+          "description": "Le dépôt contrôlé. Le catalogue ignore un verdict qui ne porte pas sur le dépôt en cours.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "verdict": { "enum": ["APPROVED", "REJECTED", "NEEDS_REVIEW"] },
+        "reasons": {
+          "description": "Vide quand le verdict est APPROVED. Des codes, pas des phrases : le site les traduit.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "EMAIL_FOUND",
+              "PHONE_FOUND",
+              "DESCRIPTION_TOO_SHORT",
+              "PRICE_ABOVE_CEILING",
+              "CATEGORY_WITHOUT_CEILING"
+            ]
+          }
+        }
+      },
+      "if": { "properties": { "verdict": { "const": "APPROVED" } } },
+      "then": { "properties": { "reasons": { "maxItems": 0 } } },
+      "else": { "properties": { "reasons": { "minItems": 1 } } }
+    }
+  }
+}

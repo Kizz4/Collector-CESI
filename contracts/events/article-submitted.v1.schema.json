@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://collector.example/events/article-submitted.v1.schema.json",
+  "title": "ArticleSubmitted",
+  "description": "Un vendeur a déposé ou corrigé un article : il attend son contrôle. Publié par catalog-service, lu par moderation-service. Le vendeur n'y figure pas : le contrôle n'en a pas besoin.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["eventId", "eventType", "eventVersion", "correlationId", "occurredAt", "payload"],
+  "properties": {
+    "eventId": { "type": "string", "format": "uuid" },
+    "eventType": { "const": "ArticleSubmitted" },
+    "eventVersion": { "const": 1 },
+    "correlationId": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "payload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["articleId", "revision", "title", "description", "categoryCode", "price"],
+      "properties": {
+        "articleId": { "type": "string", "format": "uuid" },
+        "revision": {
+          "description": "Numéro de dépôt : 1 au premier, +1 à chaque correction. Le verdict le reprend.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "title": { "type": "string" },
+        "description": { "type": "string" },
+        "categoryCode": { "type": "string" },
+        "price": {
+          "description": "Prix en euros, deux décimales au plus, hors frais de port.",
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

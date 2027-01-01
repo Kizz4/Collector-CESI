@@ -1,0 +1,26 @@
+prometheus:
+  image: prom/prometheus:v3.17.0
+  # L'historique vit dans le pod : il repart de zéro quand le pod est recréé.
+  retention: 24h
+  retentionSize: 512MB
+  resources:
+    requests: {cpu: 100m, memory: 192Mi}
+    limits: {cpu: 500m, memory: 384Mi}
+
+grafana:
+  image: grafana/grafana:13.4.1
+  # Secret créé par deploy.sh. Clés : username, password.
+  adminSecret: grafana-admin
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: 500m, memory: 512Mi}
+
+# Espace de noms de Traefik, seul lu hors de celui de l'application.
+traefikNamespace: traefik
+
+# Adresses de l'API Kubernetes, pour la politique de sortie de Prometheus. Sur un cluster, elles
+# sont lues dans l'objet « kubernetes » ; ces valeurs ne servent qu'au rendu sans cluster.
+apiServer:
+  serviceIp: 10.96.0.1
+  endpointIp: 192.168.49.2
+  endpointPort: 8443
