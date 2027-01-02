@@ -8,6 +8,8 @@ Un seul gabarit pour les trois applications : ce qui les distingue est dans valu
 {{- $probePort := ternary "management" "http" (hasKey $app "managementPort") }}
 {{- $livenessPath := $app.healthPath | default "/actuator/health/liveness" }}
 {{- $readinessPath := $app.healthPath | default "/actuator/health/readiness" }}
+{{- $image := printf "%s/%s:%s" $.Values.apps.imagePrefix $name (index $.Values.apps.imageTags $name | default "dev") }}
+{{- $containerSecurity := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) | toYaml }}
 {{- $config := "" }}
 {{- with $app.priceCeilings }}
 {{- $config = dict "moderation" (dict "price-ceilings" .) | toYaml }}
@@ -19,6 +21,18 @@ metadata:
 data:
   application.yaml: |
     {{- $config | nindent 4 }}
+{{- end }}
+{{- if $app.sharedAssets }}
+---
+# ReadWriteOnce suffit : un seul nœud. Sur plusieurs : ReadWriteMany, ou un stockage d'objets.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $name }}-assets
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 100Mi}
 {{- end }}
 ---
 apiVersion: apps/v1
@@ -42,12 +56,10 @@ spec:
       labels:
         app.kubernetes.io/name: {{ $name }}
         app.kubernetes.io/part-of: collector
+      {{- with $config }}
       annotations:
-        # Passée par deploy.sh : change quand l'image est rechargée sous la même étiquette.
-        collector/image-id: {{ index $.Values.apps.imageIds $name | default "inconnue" | quote }}
-        {{- with $config }}
         checksum/config: {{ . | sha256sum }}
-        {{- end }}
+      {{- end }}
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
@@ -59,9 +71,31 @@ spec:
         fsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
+      {{- with $app.sharedAssets }}
+      initContainers:
+        # Pendant une bascule, une copie doit aussi servir les fichiers de l'autre version, sinon la
+        # page reste blanche. Copie à part puis « mv » : jamais un fichier à moitié écrit.
+        - name: share-assets
+          image: {{ $image }}
+          imagePullPolicy: IfNotPresent
+          command: [sh, -ec]
+          args:
+            - |
+              new="/shared/.$HOSTNAME"
+              rm -rf "$new"
+              cp -r {{ . }} "$new"
+              mv "$new"/* /shared/
+              rmdir "$new"
+          resources:
+            {{- toYaml $app.resources | nindent 12 }}
+          securityContext:
+            {{- $containerSecurity | nindent 12 }}
+          volumeMounts:
+            - {name: assets, mountPath: /shared}
+      {{- end }}
       containers:
         - name: {{ $name }}
-          image: {{ printf "%s/%s:%s" $.Values.apps.imagePrefix $name $.Values.apps.imageTag }}
+          image: {{ $image }}
           imagePullPolicy: IfNotPresent
           ports:
             {{- if $app.port }}
@@ -109,17 +143,21 @@ spec:
           resources:
             {{- toYaml $app.resources | nindent 12 }}
           securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
+            {{- $containerSecurity | nindent 12 }}
           volumeMounts:
             - {name: tmp, mountPath: /tmp}
+            {{- with $app.sharedAssets }}
+            - {name: assets, mountPath: {{ . }}, readOnly: true}
+            {{- end }}
             {{- if $config }}
             - {name: config, mountPath: /app/config, readOnly: true}
             {{- end }}
       volumes:
         - {name: tmp, emptyDir: {}}
+        {{- if $app.sharedAssets }}
+        - name: assets
+          persistentVolumeClaim: {claimName: {{ $name }}-assets}
+        {{- end }}
         {{- if $config }}
         - name: config
           configMap: {name: {{ $name }}-config}

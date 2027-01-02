@@ -106,7 +106,7 @@ Le vendeur n'attend pas le contrôle. Si le contrôle ou RabbitMQ est arrêté, 
 | Plus de visiteurs | Kubernetes ajoute des copies de `catalog-service` (2 à 5) au-delà de 70 % de CPU |
 | Plus de dépôts | La file absorbe ; `moderation-service` peut passer de 1 à 3 copies (pas vu : une seule a suffi pendant les essais) |
 | Un pod du catalogue tombe | L'autre copie répond ; les sondes retirent le pod malade |
-| Déploiement | La nouvelle copie doit être prête avant l'arrêt de l'ancienne |
+| Déploiement | La nouvelle copie doit être prête avant l'arrêt de l'ancienne. Les copies du site partagent un volume avec les fichiers des deux versions, sinon une page sur quatre restait blanche ([mesure](experimentation-log.md#application-complète)) |
 | Contrôle ou RabbitMQ arrêté | Les dépôts sont acceptés, les verdicts arrivent plus tard |
 | PostgreSQL redémarre | Le site répond en erreur quelques secondes, puis revient seul ; les verdicts arrivés entre-temps sont réessayés pendant 5 minutes |
 

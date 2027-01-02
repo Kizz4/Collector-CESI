@@ -310,9 +310,48 @@ unique (10109) et l'en-tête COEP absent (90004). **Limite :** ZAP n'a atteint q
 ni `/api` ni `/auth` ; leurs en-têtes sont prouvés par `check-https.sh`, pas par ZAP.
 
 **Image rechargée sous la même étiquette.** Les pods ne redémarraient pas d'eux-mêmes. `deploy.sh`
-pose maintenant l'empreinte de l'image présente dans le cluster en annotation des pods. Observé lors
-de la correction de `moderation-service` : nouvelle empreinte, nouveau pod, sans autre commande ;
-`deploy.sh` rejoué sans changement ne redémarre rien.
+posait d'abord l'empreinte de l'image en annotation des pods : nouvelle empreinte, nouveaux pods.
+
+**Retour arrière (02/01/2027).** Cette première solution cachait un défaut : `helm rollback` annonçait
+un succès, mais le site gardait la nouvelle version. Helm revenait à l'ancienne annotation, et les
+pods relançaient la même étiquette `dev`, donc la dernière image. Chaque image reçoit maintenant une
+étiquette tirée de son empreinte, et les anciennes restent sur le nœud.
+
+**Des pages blanches pendant la bascule (02/01/2027).** Une première sonde, sur la page et l'API, ne
+voyait aucune erreur : 1 082 réponses correctes. Une deuxième, qui demande aussi le fichier JavaScript
+cité par la page, a montré le défaut : la page venait d'une copie, son fichier était demandé à une
+copie de l'autre version, qui répondait 404. Corrigé par un volume commun (`sharedAssets` dans le
+chart) : avant d'être prête, chaque copie y dépose ses fichiers, et ceux d'avant restent.
+
+| Une mise en ligne puis un `helm rollback`, 10 pages par seconde | Pages ouvertes | Pages blanches |
+|---|---|---|
+| Avant le volume commun, deux essais | 555 et 548 | 131 et 130 |
+| Après, deux essais | 541 et 551 | 0 et 0 |
+
+Durées : 19 à 20 s pour `deploy.sh`, 12 s pour `helm rollback`. Aucune erreur sur la page ni sur l'API,
+avant comme après. Leçon : une page qui répond 200 n'est pas une page qui s'affiche.
+
+Difficulté : `minikube image tag` demande le nom complet (`docker.io/collector/web`). Avec le nom court,
+il ne fait rien et rend quand même 0 ; `deploy.sh` relit donc la liste des images. Pendant cet échec,
+les nouveaux pods n'ont jamais démarré et le site a continué à répondre avec les anciens.
+
+**Une version qui ne démarre pas (02/01/2027).** Un point-virgule manque dans `nginx.conf` : les tests du
+site, la construction et le scan de l'image sont verts, mais nginx s'arrête au démarrage. Installée exprès
+avec `helm upgrade --rollback-on-failure --timeout 40s`, pendant des visites :
+
+| Mesure | Valeur |
+|---|---|
+| Nouvelle copie | en erreur dès le départ, jamais prête, aucun visiteur envoyé |
+| Anciennes copies | 2 sur 2 en service du début à la fin |
+| Retour à la version d'avant, sans intervention | 41 s |
+| Visites pendant l'essai, joué deux fois | 220, puis 540 pages et 540 appels d'API : 0 erreur |
+
+`deploy.sh` n'a pas encore cette option : il attend 8 minutes, puis échoue sans revenir en arrière. Les
+visiteurs ne voient rien non plus dans ce cas, mais il faut lancer `helm rollback` à la main.
+
+**Limite :** on revient seulement aux versions installées depuis cette correction, et seul le programme
+revient. Une migration de base, elle, ne se défait pas. Le volume commun n'est pas vidé (0,4 Mo par
+version) et suppose un seul nœud ; sur plusieurs, il faut un volume partagé ou un stockage d'objets.
 
 **Difficultés.**
 

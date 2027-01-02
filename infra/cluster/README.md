@@ -34,7 +34,16 @@ bash .github/scripts/load-images.sh
 bash infra/cluster/deploy.sh
 ```
 
-Après avoir rechargé une image, relancer `deploy.sh` suffit : ses pods redémarrent, sans coupure.
+Après avoir rechargé une image, relancer `deploy.sh` suffit : ses pods sont remplacés, sans coupure.
+
+Pour revenir à la version précédente de l'application (12 s, sans coupure) :
+
+```bash
+helm --kube-context collector -n collector history collector          # les versions installées
+helm --kube-context collector -n collector rollback collector --wait  # la précédente ; ou un numéro
+```
+
+Un `deploy.sh` lancé après un retour arrière remet la dernière image chargée.
 
 ## Accès
 

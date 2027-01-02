@@ -89,9 +89,10 @@ secret_if_absent grafana-admin admin
 echo "== Données"
 install_release collector-data "$APP_NAMESPACE" "$charts_dir/data"
 
-# Les applications ne sont activées que si leurs trois images sont dans le cluster. L'identifiant
-# de chaque image est écrit dans une annotation de ses pods : une image rechargée sous la même
-# étiquette change l'annotation, donc redémarre les pods.
+# Les applications ne sont activées que si leurs trois images sont dans le cluster. Chaque image
+# reçoit une étiquette tirée de son identifiant : une image rechargée en « dev » en change, donc
+# remplace les pods, et l'ancienne garde la sienne. Sans cela, « helm rollback » annonce un succès
+# mais relance la dernière image « dev ».
 images="$(minikube -p "$CLUSTER_PROFILE" image ls --format=json)"
 apps_enabled=true
 image_options=()
@@ -99,7 +100,13 @@ for app in catalog-service moderation-service web; do
   image_id="$(jq -r --arg name "collector/$app:dev" \
     'first(.[] | select(any(.repoTags[]?; endswith($name))) | .id) // empty' <<<"$images")"
   if [ -n "$image_id" ]; then
-    image_options+=(--set-string "apps.imageIds.$app=$image_id")
+    image_tag="$(cut -c1-12 <<<"${image_id#sha256:}")"
+    # Nom complet obligatoire ; en cas d'échec, la commande rend quand même 0 : on relit la liste.
+    image="docker.io/collector/$app"
+    minikube -p "$CLUSTER_PROFILE" image tag "$image:dev" "$image:$image_tag"
+    minikube -p "$CLUSTER_PROFILE" image ls | grep -xF "$image:$image_tag" >/dev/null ||
+      fail "Étiquette $image:$image_tag non posée dans le cluster."
+    image_options+=(--set-string "apps.imageTags.$app=$image_tag")
   else
     apps_enabled=false
   fi

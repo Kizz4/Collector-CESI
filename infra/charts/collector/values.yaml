@@ -37,9 +37,8 @@ keycloak:
 # passe enabled=true quand elles y sont toutes.
 apps:
   enabled: false
-  imageTag: dev
   imagePrefix: collector
-  imageIds: {}   # rempli par deploy.sh, par service
+  imageTags: {}   # rempli par deploy.sh, par service ; sans valeur : dev
   database:
     url: jdbc:postgresql://postgresql:5432/catalog
     secret: catalog-db
@@ -67,6 +66,8 @@ apps:
     web:
       port: 8080
       healthPath: /healthz
+      # Fichiers au nom unique par version, gardés dans un volume commun aux copies.
+      sharedAssets: /srv/site/assets
       replicas: 2
       minAvailable: 1
       resources:
