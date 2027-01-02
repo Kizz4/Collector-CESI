@@ -26,9 +26,14 @@ options=(--quiet --format json --list-all-pkgs "${TRIVY_BLOCKING[@]}")
 
 echo "== Fichiers du dépôt"
 # .github/tools/Dockerfile n'est jamais construit : les règles d'image ne le concernent pas.
+# apps.enabled vaut false par défaut : sans --helm-set, nos trois applications ne sont pas rendues,
+# donc pas contrôlées.
 trivy_run -v "$WORK_DIR/src:/src:ro" -v "$maven_repo:/root/.m2:ro" -w /src -- \
   fs --scanners vuln,secret,misconfig --skip-files .github/tools/Dockerfile \
-  "${options[@]}" . >"$REPORT_DIR/trivy-fs.json"
+  --helm-set apps.enabled=true "${options[@]}" . >"$REPORT_DIR/trivy-fs.json"
+apps_template=infra/charts/collector/templates/apps.yaml
+jq -e --arg target "$apps_template" 'any(.Results[]?; .Target == $target)' \
+  "$REPORT_DIR/trivy-fs.json" >/dev/null || fail "Trivy n'a pas contrôlé $apps_template"
 
 if [ ${#maven_modules[@]} -gt 0 ]; then
   echo "== JAR construits"

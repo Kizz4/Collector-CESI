@@ -53,7 +53,7 @@ flowchart LR
 | 3 | RabbitMQ dans Kubernetes | Un message survit-il à l'arrêt du serveur ? | 20 messages publiés, pod supprimé, relecture | 20 relus sur 20, dans l'ordre ; nouvel essai et file d'échec conformes ; 4 accès interdits refusés | **Gardé** |
 | 4 | Prometheus et Grafana | Deux pods suffisent-ils pour tout voir sur un écran ? | 6 cibles, 13 panneaux, 5 alertes rejouées | Tout répond ; 39 Mio et 218 Mio de mémoire au repos | **Gardés** ; l'opérateur kube-prometheus-stack **écarté sans l'installer** : deux pods suffisent |
 | 5 | Kubernetes, avec l'application | Les copies arrivent-elles sans gêner les visiteurs ? | 150 visites par seconde, quatre passages | Au dernier : de 2 à 5 copies en 74 s, puis retour à 2 ; 442 112 requêtes, 0 erreur, p95 212 ms | **Gardé**, après correction (partie 5) |
-| 6 | Chaîne CI/CD | Chaque étape s'arrête-t-elle sur un vrai défaut ? | 5 défauts introduits un par un dans une copie | 5 arrêts sur 5, pour la bonne raison | **Gardée** |
+| 6 | Chaîne CI/CD | Chaque étape s'arrête-t-elle sur un vrai défaut ? | 6 défauts introduits un par un dans une copie | 6 arrêts sur 6, pour la bonne raison ; le sixième après correction du scan de la configuration | **Gardée** |
 
 L'application complète a ensuite passé ses 18 critères d'acceptation et six pannes provoquées ([mesures](measurements.md)).
 
@@ -83,7 +83,7 @@ Il faut Docker, Minikube 1.39.0 et Helm 4.3.3, avec 8 Gio de mémoire libre.
 | 6. Essai 3 | `bash infra/cluster/checks/check-rabbitmq.sh` | 20 messages relus, 4 accès refusés |
 | 7. Essai 4 | `bash infra/cluster/checks/check-monitoring.sh --seed` | 6 cibles, 13 panneaux, alertes `SUCCESS` |
 | 8. Essai 5 | `bash tests/acceptance/seed-catalog.sh`, puis `PEAK_VISITS_PER_SECOND=150 bash tests/load/run.sh` | 2, 5, puis 2 copies |
-| 9. Essai 6 | `bash tests/pipeline-failures/run.sh` | 5 arrêts sur 5 |
+| 9. Essai 6 | `bash tests/pipeline-failures/run.sh` | 6 arrêts sur 6 |
 
 ## 7. Les limites
 

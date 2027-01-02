@@ -44,6 +44,7 @@ flowchart TB
 | Publication dans le registre | oui, sur GitHub | GHCR, étiquette du commit. Refusée au tout premier passage, acceptée au second sans changement |
 | Cluster jetable et essais | oui, sur GitHub | Minikube dans l'agent d'intégration continue : 12 minutes, avec les 18 critères, une charge courte, les 6 pannes et ZAP |
 | Étiquette de version `vX.Y.Z` | écrit, jamais exécuté | Aucune version n'a encore été posée |
+| Retour arrière (`helm rollback`) | oui, à la main, sur le cluster du poste | [12 secondes, aucune page perdue](../prototype/experimentation-log.md#application-complète). Le déclenchement automatique sur erreurs reste la cible |
 | Préproduction et production | non | La consigne 1.2.3 ne pénalise pas son absence ; elle demande un hébergement |
 
 **GitHub a exécuté la chaîne complète le 01/01/2027** : [l'exécution](https://github.com/Kizz4/Collector-CESI/actions/runs/53195931413) et [ses résultats](../prototype/evidence/pipeline-results.md#sur-github). Chaque étape est un script du dépôt : ce sont les mêmes scripts sur le poste et sur GitHub.
@@ -74,6 +75,8 @@ flowchart TB
 
 ## 5. En cas d'échec
 
-Une étape rouge arrête la suite. Ce n'est pas supposé, c'est essayé : `tests/pipeline-failures/run.sh` introduit un vrai défaut à la fois (test rouge, couverture insuffisante, secret, dépendance vulnérable, chart invalide) dans une copie jetable, et vérifie que la bonne étape s'arrête.
+Une étape rouge arrête la suite. Ce n'est pas supposé, c'est essayé : `tests/pipeline-failures/run.sh` introduit un vrai défaut à la fois (test rouge, couverture insuffisante, secret, dépendance vulnérable, chart invalide, réglage Kubernetes dangereux) dans une copie jetable, et vérifie que la bonne étape s'arrête.
+
+Le sixième défaut a montré pourquoi il faut essayer : le scan de la configuration restait vert, car il ne lisait pas nos trois applications, désactivées par défaut dans le chart. Corrigé le 02/01/2027, avec un garde-fou : le scan échoue si elles manquent à son rapport.
 
 Un cas réel sur GitHub : Dependabot a proposé ESLint 10, qu'un module du site ne sait pas encore utiliser. L'installation échoue, `ci-gate` passe au rouge ([pull request 6](https://github.com/Kizz4/Collector-CESI/pull/6)).

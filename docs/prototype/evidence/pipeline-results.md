@@ -86,3 +86,11 @@ dependency : OK : échec sur « CVE-2021-44228 »
 chart : OK : échec sur « nil pointer evaluating »
 code 0
 ```
+
+Ajouté et rejoué avec les cinq autres le 02/01/2027, six arrêts sur six :
+
+```text
+configuration : OK : échec sur « KSV-0014 »
+```
+
+Avant correction, ce sixième défaut passait : le scan ne lisait pas nos applications ([ci-cd.md](../../process/ci-cd.md#5-en-cas-déchec)).

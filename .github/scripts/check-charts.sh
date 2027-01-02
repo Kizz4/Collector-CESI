@@ -18,6 +18,7 @@ for chart in "${charts[@]}"; do
   if grep -q '^dependencies:' "$chart/Chart.yaml"; then
     helm dependency build "$chart"
   fi
-  helm lint --strict "$chart"
-  helm template "$name" "$chart" >"$rendered/$name.yaml"
+  # apps.enabled vaut false par défaut : sans lui, nos applications ne seraient pas rendues.
+  helm lint --strict --set apps.enabled=true "$chart"
+  helm template "$name" "$chart" --set apps.enabled=true >"$rendered/$name.yaml"
 done

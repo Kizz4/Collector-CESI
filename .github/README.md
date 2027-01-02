@@ -15,6 +15,8 @@ Les versions des outils sont dans `tools/Dockerfile`. Les actions sont figées p
 
 Trivy saute sans erreur les paquets Maven qu'il ne peut pas lire. Le job `dependencies` construit donc les modules, scanne aussi le JAR, et échoue si un module ne montre aucun paquet.
 
+Même piège pour les charts : `apps.enabled` vaut `false` par défaut, donc nos trois applications n'étaient ni vérifiées ni scannées. Les jobs `charts` et `dependencies` les activent, et le scan échoue si leur gabarit manque au rapport.
+
 ## Recherche de secrets avant chaque commit
 
 Le hook `.githooks/pre-commit` refuse un commit qui contient un secret. Il n'est pas actif tant que vous ne l'avez pas demandé, une fois par clone :
@@ -69,7 +71,7 @@ docker run --rm -v "$PWD:/repo:ro" -w /repo koalaman/shellcheck:v0.11.0 -x -P SC
   .github/scripts/*.sh .githooks/pre-commit tests/pipeline-failures/run.sh
 ```
 
-Les images déployées dans le cluster s'appellent `collector/<module>:dev`, le nom qu'attend `infra/cluster/deploy.sh` : `scripts/load-images.sh` les y charge, depuis Docker ou depuis GHCR.
+Les images déployées dans le cluster s'appellent `collector/<module>:dev`, le nom qu'attend `infra/cluster/deploy.sh` : `scripts/load-images.sh` les y charge, depuis Docker ou depuis GHCR. `deploy.sh` leur donne ensuite une étiquette propre à chaque version, pour pouvoir revenir en arrière.
 
 ## Limites
 

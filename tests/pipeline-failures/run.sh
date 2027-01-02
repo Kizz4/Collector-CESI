@@ -4,7 +4,7 @@
 # du dépôt, y introduit un défaut, lance l'étape concernée et vérifie qu'elle échoue
 # pour la bonne raison. La copie est effacée à la fin, même en cas d'erreur.
 #
-# Usage : run.sh [test|coverage|secret|dependency|chart]...   (sans argument : tous)
+# Usage : run.sh [test|coverage|secret|dependency|chart|configuration]...   (sans argument : tous)
 # Variable : FAILURE_MODULE, le module Maven où injecter les défauts (défaut : le premier).
 # shellcheck source=../../.github/scripts/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../.github/scripts/lib.sh"
@@ -114,8 +114,18 @@ inject_chart() {
   expected='nil pointer evaluating'
 }
 
+inject_configuration() {
+  # Le disque de nos conteneurs ouvert en écriture. Le chart reste valide : seul Trivy le voit,
+  # et seulement si le scan rend nos applications.
+  local apps="$copy/infra/charts/collector/templates/apps.yaml"
+  grep -q '"readOnlyRootFilesystem" true' "$apps" || fail "réglage introuvable dans $apps"
+  sed -i 's/"readOnlyRootFilesystem" true/"readOnlyRootFilesystem" false/' "$apps"
+  command=(bash "$copy/.github/scripts/scan-dependencies.sh")
+  expected='KSV-0014'
+}
+
 cases=("$@")
-[ ${#cases[@]} -gt 0 ] || cases=(test coverage secret dependency chart)
+[ ${#cases[@]} -gt 0 ] || cases=(test coverage secret dependency chart configuration)
 
 results=()
 failed=0
